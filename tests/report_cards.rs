@@ -370,6 +370,93 @@ async fn teachers_can_save_the_klase_template_with_custom_subjects(app: Applicat
 }
 
 #[laravel::test]
+async fn teachers_can_rename_and_remove_default_subjects(app: Application) -> laravel::Result<()> {
+    let user = teacher("rosa@example.com").await?;
+    let class = classroom(&user).await?;
+    let maria = student(&class, "Maria Santos").await?;
+    let redirect = format!("/report-cards?class={}&student={}", class.id, maria.id);
+
+    app.put(format!("/report-cards/{}", maria.id))
+        .acting_as(&user)
+        .json(json!({
+            "template": "klase",
+            "removedSubjects": ["general_science", "general_science", "not_a_subject"],
+            "subjectNames": {
+                "general_mathematics": "  Math 9  ",
+                "effective_communication": "General Mathematics",
+                "general_science": "Science",
+                "not_a_subject": "Nope",
+                "kasaysayan_at_lipunan": "   "
+            },
+            "grades": [
+                { "area": "effective_communication", "term1": 90, "term2": 90, "term3": 90 },
+                { "area": "general_mathematics", "term1": 80, "term2": 82, "term3": 84 },
+                { "area": "general_science", "term1": 60, "term2": 60, "term3": 60 }
+            ]
+        }))
+        .await
+        .assert_redirect_to(&redirect);
+
+    let card = ReportCard::query()
+        .filter(ReportCard::student_id.eq(maria.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(card.removed_subjects.0, vec!["general_science".to_string()]);
+    assert_eq!(card.subject_names.0.len(), 1);
+    assert_eq!(
+        card.subject_names.0.get("general_mathematics").map(String::as_str),
+        Some("Math 9")
+    );
+
+    app.get(&redirect)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("ReportCards")
+        .has_count("reportCard.removedSubjects", 1)
+        .equals("reportCard.removedSubjects.0", "general_science")
+        .satisfies("reportCard.subjectNames", |names: Value| {
+            assert_eq!(names["general_mathematics"], "Math 9");
+            assert!(names.get("general_science").is_none());
+            assert_eq!(names.as_object().map(|map| map.len()), Some(1));
+            true
+        })
+        .equals("reportCard.grades.3.finalGrade", 60)
+        .equals("reportCard.generalAverage", 86);
+
+    app.put(format!("/report-cards/{}", maria.id))
+        .acting_as(&user)
+        .json(json!({
+            "template": "klase",
+            "removedSubjects": [],
+            "subjectNames": {},
+            "grades": []
+        }))
+        .await
+        .assert_redirect_to(&redirect);
+
+    let card = ReportCard::query()
+        .filter(ReportCard::student_id.eq(maria.id))
+        .first_or_fail()
+        .await?;
+    assert!(card.removed_subjects.0.is_empty());
+    assert!(card.subject_names.0.is_empty());
+
+    app.get(&redirect)
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("ReportCards")
+        .has_count("reportCard.removedSubjects", 0)
+        .has_count("reportCard.subjectNames", 0)
+        .equals("reportCard.generalAverage", 77);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn report_card_template_and_subjects_are_validated(app: Application) -> laravel::Result<()> {
     let user = teacher("rosa@example.com").await?;
     let class = classroom(&user).await?;
@@ -379,11 +466,12 @@ async fn report_card_template_and_subjects_are_validated(app: Application) -> la
         .acting_as(&user)
         .json(json!({
             "template": "unknown",
-            "subjects": ["x".repeat(101)]
+            "subjects": ["x".repeat(101)],
+            "removedSubjects": ["x".repeat(51)]
         }))
         .await
         .assert_unprocessable()
-        .assert_invalid(&["template", "subjects.0"]);
+        .assert_invalid(&["template", "subjects.0", "removedSubjects.0"]);
 
     app.assert_database_count("report_cards", 0).await;
 

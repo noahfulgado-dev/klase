@@ -38,6 +38,8 @@ export interface ReportCardData {
     schoolName: string | null;
     template: ReportCardTemplate;
     subjects: string[];
+    removedSubjects: string[];
+    subjectNames: Record<string, string>;
     term1Remarks: string | null;
     term2Remarks: string | null;
     term3Remarks: string | null;
@@ -86,6 +88,8 @@ export interface ReportCardFormData {
     schoolName: string;
     template: ReportCardTemplate;
     subjects: string[];
+    removedSubjects: string[];
+    subjectNames: Record<string, string>;
     term1Remarks: string;
     term2Remarks: string;
     term3Remarks: string;

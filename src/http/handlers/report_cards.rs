@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -57,6 +59,11 @@ pub struct UpdateReportCard {
     #[serde(default)]
     #[validate(max_items(20), each(max_length(100)))]
     subjects: Vec<String>,
+    #[serde(default)]
+    #[validate(max_items(20), each(max_length(50)))]
+    removed_subjects: Vec<String>,
+    #[serde(default)]
+    subject_names: HashMap<String, Option<String>>,
     #[validate(max_length(2000))]
     term_1_remarks: Option<String>,
     #[validate(max_length(2000))]
@@ -112,6 +119,8 @@ struct ReportCardData {
     school_name: Option<String>,
     template: String,
     subjects: Vec<String>,
+    removed_subjects: Vec<String>,
+    subject_names: HashMap<String, String>,
     term_1_remarks: Option<String>,
     term_2_remarks: Option<String>,
     term_3_remarks: Option<String>,
@@ -246,6 +255,8 @@ pub async fn update(
         school_name,
         template,
         subjects,
+        removed_subjects,
+        subject_names,
         term_1_remarks,
         term_2_remarks,
         term_3_remarks,
@@ -266,6 +277,15 @@ pub async fn update(
         .filter(|value| REPORT_CARD_TEMPLATES.contains(&value.as_str()))
         .unwrap_or_else(|| REPORT_CARD_TEMPLATE_DEPED.to_string());
     let subjects = clean_subjects(subjects);
+    let removed_subjects = clean_removed_subjects(removed_subjects);
+    let subject_names = clean_subject_names(
+        subject_names
+            .into_iter()
+            .map(|(key, value)| (key, value.unwrap_or_default()))
+            .collect(),
+        &removed_subjects,
+        &subjects,
+    );
     let term_1_remarks = clean_optional(term_1_remarks);
     let term_2_remarks = clean_optional(term_2_remarks);
     let term_3_remarks = clean_optional(term_3_remarks);
@@ -294,6 +314,8 @@ pub async fn update(
                 school_name: school_name,
                 template: template.clone(),
                 subjects: subjects.clone(),
+                removed_subjects: removed_subjects.clone(),
+                subject_names: subject_names.clone(),
                 term_1_remarks: term_1_remarks,
                 term_2_remarks: term_2_remarks,
                 term_3_remarks: term_3_remarks,
@@ -317,6 +339,8 @@ pub async fn update(
                 school_name: school_name,
                 template: template.clone(),
                 subjects: subjects.clone(),
+                removed_subjects: removed_subjects.clone(),
+                subject_names: subject_names.clone(),
                 term_1_remarks: term_1_remarks,
                 term_2_remarks: term_2_remarks,
                 term_3_remarks: term_3_remarks,
@@ -406,6 +430,12 @@ fn report_card_data(card: Option<&ReportCard>, grades: &[ReportCardGrade]) -> Re
     let subjects = card
         .map(|card| clean_subjects(card.subjects.0.clone()))
         .unwrap_or_default();
+    let removed_subjects = card
+        .map(|card| clean_removed_subjects(card.removed_subjects.0.clone()))
+        .unwrap_or_default();
+    let subject_names = card
+        .map(|card| clean_subject_names(card.subject_names.0.clone(), &removed_subjects, &subjects))
+        .unwrap_or_default();
     let template = card
         .map(|card| card.template.clone())
         .filter(|value| REPORT_CARD_TEMPLATES.contains(&value.as_str()))
@@ -440,7 +470,11 @@ fn report_card_data(card: Option<&ReportCard>, grades: &[ReportCardGrade]) -> Re
         }
     }));
 
-    let finals: Vec<i64> = entries.iter().filter_map(|entry| entry.final_grade).collect();
+    let finals: Vec<i64> = entries
+        .iter()
+        .filter(|entry| !removed_subjects.iter().any(|key| key == &entry.area))
+        .filter_map(|entry| entry.final_grade)
+        .collect();
     let general_average = (!finals.is_empty()).then(|| {
         let sum: i64 = finals.iter().sum();
 
@@ -460,6 +494,8 @@ fn report_card_data(card: Option<&ReportCard>, grades: &[ReportCardGrade]) -> Re
         school_name: card.and_then(|card| card.school_name.clone()),
         template,
         subjects,
+        removed_subjects,
+        subject_names,
         term_1_remarks: card.and_then(|card| card.term_1_remarks.clone()),
         term_2_remarks: card.and_then(|card| card.term_2_remarks.clone()),
         term_3_remarks: card.and_then(|card| card.term_3_remarks.clone()),
@@ -525,6 +561,73 @@ fn clean_subjects(subjects: Vec<String>) -> Vec<String> {
         if cleaned.len() == 20 {
             break;
         }
+    }
+
+    cleaned
+}
+
+fn clean_removed_subjects(subjects: Vec<String>) -> Vec<String> {
+    let mut cleaned: Vec<String> = Vec::new();
+
+    for subject in subjects {
+        let key = subject.trim();
+
+        if !LEARNING_AREAS.iter().any(|area| area.key == key) {
+            continue;
+        }
+
+        if cleaned.iter().any(|existing| existing == key) {
+            continue;
+        }
+
+        cleaned.push(key.to_string());
+    }
+
+    cleaned
+}
+
+fn clean_subject_names(
+    names: HashMap<String, String>,
+    removed_subjects: &[String],
+    custom_subjects: &[String],
+) -> HashMap<String, String> {
+    let mut cleaned = HashMap::new();
+    let mut used: Vec<String> = custom_subjects.iter().map(|subject| subject.to_lowercase()).collect();
+
+    for area in LEARNING_AREAS.iter() {
+        if removed_subjects.iter().any(|key| key == area.key) {
+            continue;
+        }
+
+        let Some(candidate) = names.get(area.key) else {
+            continue;
+        };
+
+        let candidate = candidate.trim();
+
+        if candidate.is_empty() || candidate.chars().count() > 100 {
+            continue;
+        }
+
+        if candidate.eq_ignore_ascii_case(area.name) {
+            continue;
+        }
+
+        if LEARNING_AREAS
+            .iter()
+            .any(|other| other.key.eq_ignore_ascii_case(candidate) || other.name.eq_ignore_ascii_case(candidate))
+        {
+            continue;
+        }
+
+        let lowered = candidate.to_lowercase();
+
+        if used.contains(&lowered) {
+            continue;
+        }
+
+        used.push(lowered);
+        cleaned.insert(area.key.to_string(), candidate.to_string());
     }
 
     cleaned

@@ -6,7 +6,7 @@ import type { FormEvent } from 'react';
 import { WorkspaceShell } from '../components/dashboard/WorkspaceShell';
 import { ReportCardEditor } from '../components/report_cards/ReportCardEditor';
 import { ReportCardPreview } from '../components/report_cards/ReportCardPreview';
-import { buildReportCardFormData, toNumber } from '../components/report_cards/helpers';
+import { buildReportCardFormData, subjectValidationError, toNumber } from '../components/report_cards/helpers';
 import type {
     LearningArea,
     ReportCardClassroom,
@@ -61,6 +61,8 @@ export default function ReportCards({
         schoolName: data.schoolName,
         template: data.template,
         subjects: data.subjects,
+        removedSubjects: data.removedSubjects,
+        subjectNames: data.subjectNames,
         term1Remarks: data.term1Remarks,
         term2Remarks: data.term2Remarks,
         term3Remarks: data.term3Remarks,
@@ -94,9 +96,18 @@ export default function ReportCards({
         );
     }
 
+    const subjectError = subjectValidationError(form.data, learningAreas);
+
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         if (!selectedStudent) return;
+        if (subjectError) {
+            document.getElementById('report-card-subject-error')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+            });
+            return;
+        }
         form.put(`/report-cards/${selectedStudent.id}`, { preserveScroll: true });
     }
 
@@ -270,7 +281,11 @@ export default function ReportCards({
                             ) : (
                                 <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,540px)_minmax(0,1fr)] print:block">
                                     <div className="min-w-0 space-y-6 print:hidden">
-                                        <ReportCardEditor form={form} learningAreas={learningAreas} />
+                                        <ReportCardEditor
+                                            form={form}
+                                            learningAreas={learningAreas}
+                                            subjectError={subjectError}
+                                        />
 
                                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line-strong bg-white px-4 py-3.5 sm:px-5">
                                             <p className="text-[12px] leading-snug text-muted">

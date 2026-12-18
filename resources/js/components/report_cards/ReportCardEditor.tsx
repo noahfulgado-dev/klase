@@ -1,9 +1,9 @@
 import type { InertiaForm } from '@inertiajs/react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { Fragment, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { averageOf, finalGrade, gradeRemarks, toNumber } from './helpers';
+import { averageOf, finalGrade, gradeRemarks, subjectDisplayName, toNumber } from './helpers';
 import type {
     LearningArea,
     ReportCardFormAttendanceMonth,
@@ -15,6 +15,7 @@ import type {
 interface ReportCardEditorProps {
     form: InertiaForm<ReportCardFormData>;
     learningAreas: LearningArea[];
+    subjectError?: string | null;
 }
 
 const TEMPLATE_OPTIONS: { value: ReportCardTemplate; name: string; description: string }[] = [
@@ -32,6 +33,8 @@ const TEMPLATE_OPTIONS: { value: ReportCardTemplate; name: string; description: 
 
 const inputBase =
     'h-9 w-full rounded-[6px] border bg-white px-2.5 text-[13px] text-ink placeholder:text-muted/55 transition-colors duration-150 focus:outline-none focus:ring-2';
+const subjectInputClass =
+    'h-7 w-full min-w-0 rounded-[4px] border border-transparent bg-transparent px-1 text-[11.5px] leading-snug text-ink-soft transition-colors duration-150 hover:border-line-strong focus:border-accent focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent/15';
 
 function inputClass(error?: string) {
     return `${inputBase} ${
@@ -236,11 +239,11 @@ function RemarksField({
     );
 }
 
-export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps) {
+export function ReportCardEditor({ form, learningAreas, subjectError }: ReportCardEditorProps) {
     const errors = form.errors as Record<string, string | undefined>;
     const errorFor = (key: string) => errors[key];
     const [subjectDraft, setSubjectDraft] = useState('');
-    const [subjectError, setSubjectError] = useState<string | null>(null);
+    const [subjectDraftError, setSubjectDraftError] = useState<string | null>(null);
 
     function updateGrade(index: number, field: keyof Omit<ReportCardFormGrade, 'area'>, value: string) {
         form.setData((previous) => ({
@@ -266,23 +269,26 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
         const name = subjectDraft.trim().replace(/\s+/g, ' ');
 
         if (!name) {
-            setSubjectError('Enter a subject name.');
+            setSubjectDraftError('Enter a subject name.');
             return;
         }
 
         if (name.length > 100) {
-            setSubjectError('Subject names must be 100 characters or fewer.');
+            setSubjectDraftError('Subject names must be 100 characters or fewer.');
             return;
         }
 
         const lowered = name.toLowerCase();
         const existingNames = [
             ...learningAreas.flatMap((area) => [area.key.toLowerCase(), area.name.toLowerCase()]),
+            ...learningAreas
+                .filter((area) => !form.data.removedSubjects.includes(area.key))
+                .map((area) => subjectDisplayName(area, form.data.subjectNames).toLowerCase()),
             ...form.data.subjects.map((subject) => subject.toLowerCase()),
         ];
 
         if (existingNames.includes(lowered)) {
-            setSubjectError('A subject with this name already exists.');
+            setSubjectDraftError('A subject with this name already exists.');
             return;
         }
 
@@ -292,7 +298,7 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
             grades: [...previous.grades, { area: name, term1: '', term2: '', term3: '' }],
         }));
         setSubjectDraft('');
-        setSubjectError(null);
+        setSubjectDraftError(null);
     }
 
     function removeSubject(name: string) {
@@ -303,14 +309,70 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
         }));
     }
 
+    function removeCanonicalSubject(key: string) {
+        form.setData((previous) => ({
+            ...previous,
+            removedSubjects: previous.removedSubjects.includes(key)
+                ? previous.removedSubjects
+                : [...previous.removedSubjects, key],
+        }));
+    }
+
+    function restoreCanonicalSubject(key: string) {
+        form.setData((previous) => ({
+            ...previous,
+            removedSubjects: previous.removedSubjects.filter((removed) => removed !== key),
+        }));
+    }
+
+    function renameCanonicalSubject(key: string, value: string) {
+        form.setData((previous) => ({
+            ...previous,
+            subjectNames: { ...previous.subjectNames, [key]: value },
+        }));
+    }
+
+    function normalizeCanonicalSubjectName(key: string, defaultName: string) {
+        form.setData((previous) => {
+            const current = previous.subjectNames[key];
+            if (current === undefined) return previous;
+
+            const trimmed = current.trim();
+            const subjectNames = { ...previous.subjectNames };
+
+            if (!trimmed || trimmed.toLowerCase() === defaultName.toLowerCase()) {
+                delete subjectNames[key];
+            } else {
+                subjectNames[key] = trimmed;
+            }
+
+            return { ...previous, subjectNames };
+        });
+    }
+
+    function renameCustomSubject(customIndex: number, gradeIndex: number, value: string) {
+        form.setData((previous) => ({
+            ...previous,
+            subjects: previous.subjects.map((subject, index) => (index === customIndex ? value : subject)),
+            grades: previous.grades.map((grade, index) => (index === gradeIndex ? { ...grade, area: value } : grade)),
+        }));
+    }
+
     const canonicalAreas = new Map(learningAreas.map((area) => [area.key, area]));
-    const gradeRows = form.data.grades.map((grade, index) => ({
-        grade,
-        index,
-        area: canonicalAreas.get(grade.area) ?? null,
-        isCustom: !canonicalAreas.has(grade.area),
-    }));
-    const visibleGradeRows = form.data.template === 'klase' ? gradeRows : gradeRows.filter((row) => !row.isCustom);
+    let nextCustomIndex = 0;
+    const gradeRows = form.data.grades.map((grade, index) => {
+        const area = canonicalAreas.get(grade.area) ?? null;
+        const isCustom = area === null;
+        const customIndex = isCustom ? nextCustomIndex++ : -1;
+
+        return { grade, index, area, isCustom, customIndex };
+    });
+    const visibleGradeRows = gradeRows.filter((row) => {
+        if (row.isCustom) return form.data.template === 'klase';
+
+        return row.area !== null && !form.data.removedSubjects.includes(row.area.key);
+    });
+    const removedDefaults = learningAreas.filter((area) => form.data.removedSubjects.includes(area.key));
     const computedFinals = form.data.grades.map((grade) =>
         finalGrade(toNumber(grade.term1), toNumber(grade.term2), toNumber(grade.term3)),
     );
@@ -453,8 +515,17 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
             >
                 <p className="mb-3 text-[12px] leading-relaxed text-muted">
                     Enter a grade from 0 to 100 for each term. Final grade and remarks are computed once all three terms
-                    are filled in.
+                    are filled in. Rename a subject inline or remove it from the report card.
                 </p>
+                {subjectError ? (
+                    <p
+                        id="report-card-subject-error"
+                        role="alert"
+                        className="mb-3 rounded-[6px] border border-[#e3c4bf] bg-danger-soft px-3 py-2 text-[11.5px] leading-snug text-danger"
+                    >
+                        {subjectError}
+                    </p>
+                ) : null}
                 <div className="overflow-x-auto">
                     <table className="w-full min-w-[440px] table-fixed border-collapse text-left">
                         <colgroup>
@@ -476,22 +547,36 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                             </tr>
                         </thead>
                         <tbody>
+                            {visibleGradeRows.length === 0 ? (
+                                <tr>
+                                    <td colSpan={6} className="py-5 text-center text-[12px] text-muted">
+                                        No subjects yet. Add a subject or restore a removed default subject.
+                                    </td>
+                                </tr>
+                            ) : null}
                             {visibleGradeRows.map((row, rowIndex) => {
-                                const { grade, index, area, isCustom } = row;
+                                const { grade, index, area, isCustom, customIndex } = row;
                                 const previous = visibleGradeRows[rowIndex - 1];
                                 const previousArea = previous?.area ?? null;
                                 const final = computedFinals[index];
                                 const remarks = gradeRemarks(final);
+                                const isCoreStart = rowIndex === 0 && area?.group === 'core';
                                 const showElectiveHeading =
                                     area?.group === 'elective' && previousArea?.group !== 'elective';
                                 const showCustomHeading = isCustom && !previous?.isCustom;
                                 const showSubgroupHeading =
                                     Boolean(area?.subgroup) && previousArea?.subgroup !== area?.subgroup;
-                                const label = `${area?.name ?? grade.area} term`;
+                                const subjectName = area
+                                    ? subjectDisplayName(area, form.data.subjectNames)
+                                    : grade.area;
+                                const label = `${subjectName.trim() || 'Subject'} term`;
+                                const removeLabel = area
+                                    ? subjectDisplayName(area, form.data.subjectNames)
+                                    : grade.area || 'subject';
 
                                 return (
-                                    <Fragment key={`${grade.area}-${index}`}>
-                                        {rowIndex === 0 ? (
+                                    <Fragment key={index}>
+                                        {isCoreStart ? (
                                             <tr className="border-b border-line/80">
                                                 <td
                                                     colSpan={6}
@@ -529,26 +614,51 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                                             </tr>
                                         ) : null}
                                         <tr className="border-b border-line/70 last:border-b-0">
-                                            <td
-                                                className={`py-1.5 pr-2 text-[11.5px] leading-snug text-ink-soft ${
-                                                    area?.subgroup ? 'pl-4 italic' : ''
-                                                }`}
-                                            >
-                                                {isCustom ? (
-                                                    <span className="flex items-center justify-between gap-2">
-                                                        <span className="min-w-0 break-words">{grade.area}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeSubject(grade.area)}
-                                                            aria-label={`Remove ${grade.area}`}
-                                                            className="inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
-                                                        >
-                                                            <Trash2 className="size-3.5" strokeWidth={1.75} />
-                                                        </button>
-                                                    </span>
-                                                ) : (
-                                                    area?.name
-                                                )}
+                                            <td className={`py-1.5 pr-2 align-top ${area?.subgroup ? 'pl-4' : ''}`}>
+                                                <div className="flex items-center gap-1">
+                                                    {isCustom ? (
+                                                        <input
+                                                            type="text"
+                                                            aria-label={`Custom subject name ${customIndex + 1}`}
+                                                            value={grade.area}
+                                                            maxLength={100}
+                                                            onChange={(event) =>
+                                                                renameCustomSubject(
+                                                                    customIndex,
+                                                                    index,
+                                                                    event.target.value,
+                                                                )
+                                                            }
+                                                            className={subjectInputClass}
+                                                        />
+                                                    ) : area ? (
+                                                        <input
+                                                            type="text"
+                                                            aria-label={`Subject name for ${area.name}`}
+                                                            value={form.data.subjectNames[area.key] ?? area.name}
+                                                            maxLength={100}
+                                                            onChange={(event) =>
+                                                                renameCanonicalSubject(area.key, event.target.value)
+                                                            }
+                                                            onBlur={() =>
+                                                                normalizeCanonicalSubjectName(area.key, area.name)
+                                                            }
+                                                            className={`${subjectInputClass} ${area.subgroup ? 'italic' : ''}`}
+                                                        />
+                                                    ) : null}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (area) removeCanonicalSubject(area.key);
+                                                            else removeSubject(grade.area);
+                                                        }}
+                                                        aria-label={`Remove ${removeLabel}`}
+                                                        title="Remove subject"
+                                                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] text-muted transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
+                                                    >
+                                                        <Trash2 className="size-3.5" strokeWidth={1.75} />
+                                                    </button>
+                                                </div>
                                             </td>
                                             <td className="px-0.5 py-1.5 align-top">
                                                 <GradeInput
@@ -596,6 +706,25 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                     </table>
                 </div>
 
+                {removedDefaults.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[8px] border border-line bg-[#FCFCFA] px-3 py-2.5">
+                        <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                            Removed subjects
+                        </span>
+                        {removedDefaults.map((area) => (
+                            <button
+                                key={area.key}
+                                type="button"
+                                onClick={() => restoreCanonicalSubject(area.key)}
+                                className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-white px-2.5 py-1 text-[11px] font-medium text-ink-soft transition-colors duration-150 hover:border-accent hover:text-accent"
+                            >
+                                <RotateCcw className="size-3" strokeWidth={1.75} />
+                                Restore {subjectDisplayName(area, form.data.subjectNames)}
+                            </button>
+                        ))}
+                    </div>
+                ) : null}
+
                 {form.data.template === 'klase' ? (
                     <div className="mt-4 rounded-[8px] border border-dashed border-line-strong bg-[#FCFCFA] p-3">
                         <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
@@ -603,7 +732,7 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                         </p>
                         <p className="mt-1 text-[11.5px] leading-snug text-muted">
                             Add your own subjects for the Klase template. They appear as additional rows on the report
-                            card.
+                            card and can be renamed or removed above.
                         </p>
                         <div className="mt-2.5 flex flex-wrap gap-2">
                             <input
@@ -614,7 +743,7 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                                 maxLength={100}
                                 onChange={(event) => {
                                     setSubjectDraft(event.target.value);
-                                    if (subjectError) setSubjectError(null);
+                                    if (subjectDraftError) setSubjectDraftError(null);
                                 }}
                                 onKeyDown={(event) => {
                                     if (event.key === 'Enter') {
@@ -622,7 +751,7 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                                         addSubject();
                                     }
                                 }}
-                                className={`min-w-0 flex-1 ${inputClass(subjectError ?? undefined)}`}
+                                className={`min-w-0 flex-1 ${inputClass(subjectDraftError ?? undefined)}`}
                             />
                             <button
                                 type="button"
@@ -633,8 +762,8 @@ export function ReportCardEditor({ form, learningAreas }: ReportCardEditorProps)
                                 Add subject
                             </button>
                         </div>
-                        {subjectError ? (
-                            <p className="mt-1.5 text-[11px] leading-snug text-danger">{subjectError}</p>
+                        {subjectDraftError ? (
+                            <p className="mt-1.5 text-[11px] leading-snug text-danger">{subjectDraftError}</p>
                         ) : null}
                     </div>
                 ) : null}

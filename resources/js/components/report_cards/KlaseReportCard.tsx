@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { averageOf, finalGrade, gradeRemarks, toNumber } from './helpers';
+import { averageOf, finalGrade, gradeRemarks, subjectDisplayName, toNumber } from './helpers';
 import type { LearningArea, ReportCardClassroom, ReportCardFormData } from './types';
 
 const DESCRIPTORS = [
@@ -75,9 +75,21 @@ export function KlaseReportCard({ classroom, studentName, teacherName, learningA
         return { key, name, group, subgroup, term1, term2, term3, final, remarks: gradeRemarks(final) };
     }
 
+    const customSubjects = form.subjects.filter((subject, index, list) => {
+        const trimmed = subject.trim();
+        if (!trimmed) return false;
+
+        const lowered = trimmed.toLowerCase();
+        if (list.findIndex((value) => value.trim().toLowerCase() === lowered) !== index) return false;
+
+        return !learningAreas.some((area) => area.key.toLowerCase() === lowered || area.name.toLowerCase() === lowered);
+    });
+
     const grades: KlaseGradeRow[] = [
-        ...learningAreas.map((area) => buildRow(area.key, area.name, area.group, area.subgroup)),
-        ...form.subjects.map((subject) => buildRow(subject, subject, 'custom', null)),
+        ...learningAreas
+            .filter((area) => !form.removedSubjects.includes(area.key))
+            .map((area) => buildRow(area.key, subjectDisplayName(area, form.subjectNames), area.group, area.subgroup)),
+        ...customSubjects.map((subject) => buildRow(subject, subject.trim(), 'custom', null)),
     ];
     const generalAverage = averageOf(grades.map((grade) => grade.final));
 
@@ -208,7 +220,7 @@ export function KlaseReportCard({ classroom, studentName, teacherName, learningA
 
                             return (
                                 <FragmentRow key={grade.key}>
-                                    {index === 0 ? (
+                                    {index === 0 && grade.group === 'core' ? (
                                         <tr>
                                             <td className={`${cell} font-bold text-[#2b4436]`}>Core Subjects</td>
                                             <td className={cell} />
