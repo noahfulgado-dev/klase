@@ -35,6 +35,58 @@ export function averageOf(values: (number | null)[]): number | null {
     return Math.round(present.reduce((sum, value) => sum + value, 0) / present.length);
 }
 
+export function subjectDisplayName(area: LearningArea, subjectNames: Record<string, string>): string {
+    const override = subjectNames[area.key]?.trim();
+
+    return override ? override : area.name;
+}
+
+export function subjectValidationError(form: ReportCardFormData, learningAreas: LearningArea[]): string | null {
+    const used = new Set<string>();
+
+    for (const area of learningAreas) {
+        if (form.removedSubjects.includes(area.key)) continue;
+
+        const override = form.subjectNames[area.key]?.trim() ?? '';
+        const name = override ? override : area.name;
+
+        if (name.length > 100) return 'Subject names must be 100 characters or fewer.';
+
+        const lowered = name.toLowerCase();
+
+        if (override && override.toLowerCase() !== area.name.toLowerCase()) {
+            const reusesDefault = learningAreas.some(
+                (other) => other.key.toLowerCase() === lowered || other.name.toLowerCase() === lowered,
+            );
+
+            if (reusesDefault) return 'Subject names cannot reuse a default learning area name.';
+        }
+
+        if (used.has(lowered)) return 'Subject names must be unique.';
+        used.add(lowered);
+    }
+
+    if (form.template !== 'klase') return null;
+
+    for (const subject of form.subjects) {
+        const name = subject.trim();
+
+        if (!name) return 'Enter a subject name.';
+        if (name.length > 100) return 'Subject names must be 100 characters or fewer.';
+
+        const lowered = name.toLowerCase();
+
+        if (learningAreas.some((area) => area.key.toLowerCase() === lowered || area.name.toLowerCase() === lowered)) {
+            return 'Subject names cannot reuse a default learning area name.';
+        }
+
+        if (used.has(lowered)) return 'A subject with this name already exists.';
+        used.add(lowered);
+    }
+
+    return null;
+}
+
 function textOrBlank(value: string | null | undefined): string {
     return value ?? '';
 }
@@ -93,6 +145,10 @@ export function buildReportCardFormData(
         schoolName: textOrBlank(reportCard?.schoolName),
         template: reportCard?.template ?? 'deped',
         subjects: customSubjects,
+        removedSubjects: (reportCard?.removedSubjects ?? []).filter((key) =>
+            learningAreas.some((area) => area.key === key),
+        ),
+        subjectNames: { ...reportCard?.subjectNames },
         term1Remarks: textOrBlank(reportCard?.term1Remarks),
         term2Remarks: textOrBlank(reportCard?.term2Remarks),
         term3Remarks: textOrBlank(reportCard?.term3Remarks),

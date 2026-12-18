@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
-import { averageOf, finalGrade, gradeRemarks, toNumber } from './helpers';
+import { averageOf, finalGrade, gradeRemarks, subjectDisplayName, toNumber } from './helpers';
 import { KlaseReportCard } from './KlaseReportCard';
 import type { LearningArea, ReportCardClassroom, ReportCardFormData } from './types';
 
@@ -90,15 +90,25 @@ export function ReportCardPreview({
         return () => observer.disconnect();
     }, []);
 
-    const grades = learningAreas.map((area) => {
-        const row = form.grades.find((grade) => grade.area === area.key);
-        const term1 = toNumber(row?.term1 ?? '');
-        const term2 = toNumber(row?.term2 ?? '');
-        const term3 = toNumber(row?.term3 ?? '');
-        const final = finalGrade(term1, term2, term3);
+    const grades = learningAreas
+        .filter((area) => !form.removedSubjects.includes(area.key))
+        .map((area) => {
+            const row = form.grades.find((grade) => grade.area === area.key);
+            const term1 = toNumber(row?.term1 ?? '');
+            const term2 = toNumber(row?.term2 ?? '');
+            const term3 = toNumber(row?.term3 ?? '');
+            const final = finalGrade(term1, term2, term3);
 
-        return { area, term1, term2, term3, final, remarks: gradeRemarks(final) };
-    });
+            return {
+                area,
+                name: subjectDisplayName(area, form.subjectNames),
+                term1,
+                term2,
+                term3,
+                final,
+                remarks: gradeRemarks(final),
+            };
+        });
     const generalAverage = averageOf(grades.map((grade) => grade.final));
 
     const region = form.region.trim() || 'Region I';
@@ -263,7 +273,7 @@ export function ReportCardPreview({
 
                                             return (
                                                 <FragmentRow key={grade.area.key}>
-                                                    {index === 0 ? (
+                                                    {index === 0 && grade.area.group === 'core' ? (
                                                         <tr>
                                                             <td className={`${cell} font-bold`}>Core Subjects</td>
                                                             <td className={cell} />
@@ -297,7 +307,7 @@ export function ReportCardPreview({
                                                         <td
                                                             className={`${cell} ${grade.area.subgroup ? 'pl-6 italic' : ''}`}
                                                         >
-                                                            {grade.area.name}
+                                                            {grade.name}
                                                         </td>
                                                         <td className={`${cell} text-center`}>{grade.term1 ?? ''}</td>
                                                         <td className={`${cell} text-center`}>{grade.term2 ?? ''}</td>

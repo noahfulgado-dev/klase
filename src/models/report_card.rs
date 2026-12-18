@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::db;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
@@ -140,6 +142,10 @@ pub struct ReportCard {
     pub template: String,
     #[default]
     pub subjects: db::Json<Vec<String>>,
+    #[default]
+    pub removed_subjects: db::Json<Vec<String>>,
+    #[default]
+    pub subject_names: db::Json<HashMap<String, String>>,
     pub term_1_remarks: Option<String>,
     pub term_2_remarks: Option<String>,
     pub term_3_remarks: Option<String>,
