@@ -1,0 +1,531 @@
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use serde::Serialize;
+
+use crate::models::{
+    ATTENDANCE_MONTHS, Attendance, AttendanceMonth, Classroom, LEARNING_AREAS, REPORT_CARD_TEMPLATE_DEPED,
+    REPORT_CARD_TEMPLATES, ReportCard, ReportCardGrade, Student, User,
+};
+
+#[laravel::query]
+pub struct ReportCardQuery {
+    class: Option<u64>,
+    student: Option<u64>,
+}
+
+#[laravel::input]
+#[serde(rename_all = "camelCase")]
+pub struct GradeInput {
+    #[validate(required, max_length(50))]
+    area: String,
+    #[validate(between(0, 100))]
+    term_1: Option<i64>,
+    #[validate(between(0, 100))]
+    term_2: Option<i64>,
+    #[validate(between(0, 100))]
+    term_3: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateReportCard {
+    #[validate(max_length(50))]
+    lrn: Option<String>,
+    #[validate(between(0, 150))]
+    age: Option<i64>,
+    #[validate(max_length(50))]
+    sex: Option<String>,
+    #[validate(max_length(50))]
+    grade_level: Option<String>,
+    #[validate(max_length(100))]
+    track: Option<String>,
+    #[validate(max_length(100))]
+    region: Option<String>,
+    #[validate(max_length(200))]
+    division: Option<String>,
+    #[validate(max_length(200))]
+    district: Option<String>,
+    #[validate(max_length(200))]
+    municipality: Option<String>,
+    #[validate(max_length(255))]
+    school_name: Option<String>,
+    #[validate(max_length(20), one_of(["deped", "klase"]))]
+    template: Option<String>,
+    #[serde(default)]
+    #[validate(max_items(20), each(max_length(100)))]
+    subjects: Vec<String>,
+    #[validate(max_length(2000))]
+    term_1_remarks: Option<String>,
+    #[validate(max_length(2000))]
+    term_2_remarks: Option<String>,
+    #[validate(max_length(2000))]
+    term_3_remarks: Option<String>,
+    attendance: Option<Attendance>,
+    #[serde(default)]
+    #[validate(max_items(20))]
+    grades: Vec<GradeInput>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClassroomSummary {
+    id: u64,
+    name: String,
+    section: String,
+    school_year: String,
+    students_count: usize,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudentSummary {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GradeEntry {
+    area: String,
+    term_1: Option<i64>,
+    term_2: Option<i64>,
+    term_3: Option<i64>,
+    final_grade: Option<i64>,
+    remarks: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportCardData {
+    lrn: Option<String>,
+    age: Option<i64>,
+    sex: Option<String>,
+    grade_level: Option<String>,
+    track: Option<String>,
+    region: Option<String>,
+    division: Option<String>,
+    district: Option<String>,
+    municipality: Option<String>,
+    school_name: Option<String>,
+    template: String,
+    subjects: Vec<String>,
+    term_1_remarks: Option<String>,
+    term_2_remarks: Option<String>,
+    term_3_remarks: Option<String>,
+    attendance: Attendance,
+    grades: Vec<GradeEntry>,
+    general_average: Option<i64>,
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<ReportCardQuery>,
+) -> laravel::Result<Page> {
+    let classrooms = Classroom::query()
+        .filter(Classroom::user_id.eq(user.id))
+        .with(Classroom::students)
+        .order_by(Classroom::id.asc())
+        .get()
+        .await?;
+
+    let summaries: Vec<ClassroomSummary> = classrooms
+        .iter()
+        .map(|classroom| ClassroomSummary {
+            id: classroom.id,
+            name: classroom.name.clone(),
+            section: classroom.section.clone(),
+            school_year: classroom.school_year.clone(),
+            students_count: classroom.students.len(),
+        })
+        .collect();
+
+    let selected_class = query
+        .class
+        .and_then(|id| classrooms.iter().find(|classroom| classroom.id == id))
+        .or_else(|| classrooms.first());
+
+    let selected_summary = selected_class.and_then(|classroom| {
+        summaries
+            .iter()
+            .find(|summary| summary.id == classroom.id)
+            .map(|summary| ClassroomSummary {
+                id: summary.id,
+                name: summary.name.clone(),
+                section: summary.section.clone(),
+                school_year: summary.school_year.clone(),
+                students_count: summary.students_count,
+            })
+    });
+
+    let students: Vec<StudentSummary> = selected_class
+        .map(|classroom| {
+            let mut members: Vec<&Student> = classroom.students.iter().collect();
+            members.sort_by_key(|student| student.id);
+
+            members
+                .into_iter()
+                .map(|student| StudentSummary {
+                    id: student.id,
+                    name: student.name.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let selected_student = students
+        .iter()
+        .find(|student| Some(student.id) == query.student)
+        .or_else(|| students.first())
+        .cloned();
+
+    let report_card = match &selected_student {
+        Some(student) => {
+            let card = ReportCard::query()
+                .filter(ReportCard::student_id.eq(student.id))
+                .first()
+                .await?;
+            let grades = match &card {
+                Some(card) => {
+                    ReportCardGrade::query()
+                        .filter(ReportCardGrade::report_card_id.eq(card.id))
+                        .get()
+                        .await?
+                }
+                None => Vec::new(),
+            };
+
+            Some(report_card_data(card.as_ref(), &grades))
+        }
+        None => None,
+    };
+
+    let learning_areas = LEARNING_AREAS.to_vec();
+    let attendance_months = ATTENDANCE_MONTHS.to_vec();
+
+    Ok(inertia::render(
+        "ReportCards",
+        props! {
+            classrooms => summaries,
+            selectedClass => selected_summary,
+            students => students,
+            selectedStudent => selected_student,
+            reportCard => report_card,
+            learningAreas => learning_areas,
+            attendanceMonths => attendance_months,
+        },
+    ))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    student: Student,
+    Valid(input): Valid<UpdateReportCard>,
+) -> laravel::Result<Redirect> {
+    let classroom = Classroom::query()
+        .filter(Classroom::id.eq(student.classroom_id))
+        .first_or_fail()
+        .await?;
+
+    if classroom.user_id != user.id {
+        return Err(laravel::abort(404));
+    }
+
+    let UpdateReportCard {
+        lrn,
+        age,
+        sex,
+        grade_level,
+        track,
+        region,
+        division,
+        district,
+        municipality,
+        school_name,
+        template,
+        subjects,
+        term_1_remarks,
+        term_2_remarks,
+        term_3_remarks,
+        attendance,
+        grades,
+    } = input;
+
+    let lrn = clean_optional(lrn);
+    let sex = clean_optional(sex);
+    let grade_level = clean_optional(grade_level);
+    let track = clean_optional(track);
+    let region = clean_optional(region);
+    let division = clean_optional(division);
+    let district = clean_optional(district);
+    let municipality = clean_optional(municipality);
+    let school_name = clean_optional(school_name);
+    let template = template
+        .filter(|value| REPORT_CARD_TEMPLATES.contains(&value.as_str()))
+        .unwrap_or_else(|| REPORT_CARD_TEMPLATE_DEPED.to_string());
+    let subjects = clean_subjects(subjects);
+    let term_1_remarks = clean_optional(term_1_remarks);
+    let term_2_remarks = clean_optional(term_2_remarks);
+    let term_3_remarks = clean_optional(term_3_remarks);
+    let attendance = attendance
+        .as_ref()
+        .map(|attendance| canonical_attendance(&attendance.months))
+        .unwrap_or_else(Attendance::blank);
+
+    let existing = ReportCard::query()
+        .filter(ReportCard::student_id.eq(student.id))
+        .first()
+        .await?;
+
+    let report_card = match existing {
+        Some(mut report_card) => {
+            update!(report_card {
+                lrn: lrn,
+                age: age,
+                sex: sex,
+                grade_level: grade_level,
+                track: track,
+                region: region,
+                division: division,
+                district: district,
+                municipality: municipality,
+                school_name: school_name,
+                template: template.clone(),
+                subjects: subjects.clone(),
+                term_1_remarks: term_1_remarks,
+                term_2_remarks: term_2_remarks,
+                term_3_remarks: term_3_remarks,
+                attendance: attendance,
+            })
+            .await?;
+            report_card
+        }
+        None => {
+            create!(ReportCard {
+                student: &student,
+                lrn: lrn,
+                age: age,
+                sex: sex,
+                grade_level: grade_level,
+                track: track,
+                region: region,
+                division: division,
+                district: district,
+                municipality: municipality,
+                school_name: school_name,
+                template: template.clone(),
+                subjects: subjects.clone(),
+                term_1_remarks: term_1_remarks,
+                term_2_remarks: term_2_remarks,
+                term_3_remarks: term_3_remarks,
+                attendance: attendance,
+            })
+            .await?
+        }
+    };
+
+    let existing_grades = ReportCardGrade::query()
+        .filter(ReportCardGrade::report_card_id.eq(report_card.id))
+        .get()
+        .await?;
+
+    for area in LEARNING_AREAS.iter() {
+        let Some(grade_input) = grades.iter().rev().find(|grade| grade.area == area.key) else {
+            continue;
+        };
+
+        match existing_grades.iter().find(|grade| grade.learning_area == area.key) {
+            Some(grade) => {
+                let mut grade = grade.clone();
+                update!(grade {
+                    term_1: grade_input.term_1,
+                    term_2: grade_input.term_2,
+                    term_3: grade_input.term_3,
+                })
+                .await?;
+            }
+            None => {
+                create!(ReportCardGrade {
+                    report_card: &report_card,
+                    learning_area: area.key,
+                    term_1: grade_input.term_1,
+                    term_2: grade_input.term_2,
+                    term_3: grade_input.term_3,
+                })
+                .await?;
+            }
+        }
+    }
+
+    for subject in subjects.iter() {
+        let Some(grade_input) = grades.iter().rev().find(|grade| grade.area == *subject) else {
+            continue;
+        };
+
+        match existing_grades.iter().find(|grade| grade.learning_area == *subject) {
+            Some(grade) => {
+                let mut grade = grade.clone();
+                update!(grade {
+                    term_1: grade_input.term_1,
+                    term_2: grade_input.term_2,
+                    term_3: grade_input.term_3,
+                })
+                .await?;
+            }
+            None => {
+                create!(ReportCardGrade {
+                    report_card: &report_card,
+                    learning_area: subject.clone(),
+                    term_1: grade_input.term_1,
+                    term_2: grade_input.term_2,
+                    term_3: grade_input.term_3,
+                })
+                .await?;
+            }
+        }
+    }
+
+    for grade in &existing_grades {
+        let is_canonical = LEARNING_AREAS.iter().any(|area| area.key == grade.learning_area);
+        let is_subject = subjects.iter().any(|subject| subject == &grade.learning_area);
+
+        if !is_canonical && !is_subject {
+            grade.clone().delete().await?;
+        }
+    }
+
+    Ok(
+        Redirect::to(format!("/report-cards?class={}&student={}", classroom.id, student.id))
+            .with("status", format!("{}'s report card was saved.", student.name)),
+    )
+}
+
+fn report_card_data(card: Option<&ReportCard>, grades: &[ReportCardGrade]) -> ReportCardData {
+    let subjects = card
+        .map(|card| clean_subjects(card.subjects.0.clone()))
+        .unwrap_or_default();
+    let template = card
+        .map(|card| card.template.clone())
+        .filter(|value| REPORT_CARD_TEMPLATES.contains(&value.as_str()))
+        .unwrap_or_else(|| REPORT_CARD_TEMPLATE_DEPED.to_string());
+
+    let mut entries: Vec<GradeEntry> = LEARNING_AREAS
+        .iter()
+        .map(|area| {
+            let grade = grades.iter().find(|grade| grade.learning_area == area.key);
+
+            GradeEntry {
+                area: area.key.to_string(),
+                term_1: grade.and_then(|grade| grade.term_1),
+                term_2: grade.and_then(|grade| grade.term_2),
+                term_3: grade.and_then(|grade| grade.term_3),
+                final_grade: grade.and_then(ReportCardGrade::final_grade),
+                remarks: grade.and_then(ReportCardGrade::remarks),
+            }
+        })
+        .collect();
+
+    entries.extend(subjects.iter().map(|subject| {
+        let grade = grades.iter().find(|grade| grade.learning_area == *subject);
+
+        GradeEntry {
+            area: subject.clone(),
+            term_1: grade.and_then(|grade| grade.term_1),
+            term_2: grade.and_then(|grade| grade.term_2),
+            term_3: grade.and_then(|grade| grade.term_3),
+            final_grade: grade.and_then(ReportCardGrade::final_grade),
+            remarks: grade.and_then(ReportCardGrade::remarks),
+        }
+    }));
+
+    let finals: Vec<i64> = entries.iter().filter_map(|entry| entry.final_grade).collect();
+    let general_average = (!finals.is_empty()).then(|| {
+        let sum: i64 = finals.iter().sum();
+
+        (sum as f64 / finals.len() as f64).round() as i64
+    });
+
+    ReportCardData {
+        lrn: card.and_then(|card| card.lrn.clone()),
+        age: card.and_then(|card| card.age),
+        sex: card.and_then(|card| card.sex.clone()),
+        grade_level: card.and_then(|card| card.grade_level.clone()),
+        track: card.and_then(|card| card.track.clone()),
+        region: card.and_then(|card| card.region.clone()),
+        division: card.and_then(|card| card.division.clone()),
+        district: card.and_then(|card| card.district.clone()),
+        municipality: card.and_then(|card| card.municipality.clone()),
+        school_name: card.and_then(|card| card.school_name.clone()),
+        template,
+        subjects,
+        term_1_remarks: card.and_then(|card| card.term_1_remarks.clone()),
+        term_2_remarks: card.and_then(|card| card.term_2_remarks.clone()),
+        term_3_remarks: card.and_then(|card| card.term_3_remarks.clone()),
+        attendance: card
+            .map(|card| canonical_attendance(&card.attendance.months))
+            .unwrap_or_else(Attendance::blank),
+        grades: entries,
+        general_average,
+    }
+}
+
+fn canonical_attendance(months: &[AttendanceMonth]) -> Attendance {
+    Attendance {
+        months: ATTENDANCE_MONTHS
+            .iter()
+            .enumerate()
+            .map(|(index, month)| {
+                let source = months
+                    .iter()
+                    .find(|entry| entry.month.eq_ignore_ascii_case(month))
+                    .or_else(|| months.get(index));
+
+                AttendanceMonth {
+                    month: (*month).to_string(),
+                    class_days: source.and_then(|entry| entry.class_days),
+                    days_present: source.and_then(|entry| entry.days_present),
+                    days_absent: source.and_then(|entry| entry.days_absent),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn clean_optional(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn clean_subjects(subjects: Vec<String>) -> Vec<String> {
+    let mut cleaned: Vec<String> = Vec::new();
+
+    for subject in subjects {
+        let name = subject.trim().to_string();
+
+        if name.is_empty() || name.chars().count() > 100 {
+            continue;
+        }
+
+        if LEARNING_AREAS
+            .iter()
+            .any(|area| area.key.eq_ignore_ascii_case(&name) || area.name.eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+
+        if cleaned.iter().any(|existing| existing.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+
+        cleaned.push(name);
+
+        if cleaned.len() == 20 {
+            break;
+        }
+    }
+
+    cleaned
+}
