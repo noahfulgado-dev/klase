@@ -1,6 +1,24 @@
 {
+    "name": "project001",
+    "version": "1.0.0",
     "private": true,
+    "description": "**Academic records for teachers.** Klase is a full-stack web application for organizing classes, tracking student grades, and producing print-ready report cards — without spreadsheets or paper forms.",
+    "keywords": [],
+    "homepage": "https://github.com/noahfulgado-dev/klase#readme",
+    "bugs": {
+        "url": "https://github.com/noahfulgado-dev/klase/issues"
+    },
+    "license": "ISC",
+    "author": "",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/noahfulgado-dev/klase.git"
+    },
+    "directories": {
+        "test": "tests"
+    },
     "type": "module",
+    "main": "index.js",
     "scripts": {
         "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
         "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
@@ -39,23 +57,5 @@
     },
     "engines": {
         "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
-    },
-    "name": "project001",
-    "version": "1.0.0",
-    "description": "**Academic records for teachers.** Klase is a full-stack web application for organizing classes, tracking student grades, and producing print-ready report cards — without spreadsheets or paper forms.",
-    "main": "index.js",
-    "directories": {
-        "test": "tests"
-    },
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/noahfulgado-dev/klase.git"
-    },
-    "keywords": [],
-    "author": "",
-    "license": "ISC",
-    "bugs": {
-        "url": "https://github.com/noahfulgado-dev/klase/issues"
-    },
-    "homepage": "https://github.com/noahfulgado-dev/klase#readme"
+    }
 }

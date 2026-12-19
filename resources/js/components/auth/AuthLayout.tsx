@@ -9,7 +9,7 @@ const highlights = [
     'Class averages, rankings, and pending work at a glance',
     'Report cards ready for every student in the section',
 ];
-    
+
 interface AuthLayoutProps {
     title: string;
     description: string;
