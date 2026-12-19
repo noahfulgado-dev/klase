@@ -5,11 +5,11 @@ import type { ReactNode } from 'react';
 import { Logo } from '../marketing/Logo';
 
 const highlights = [
-    'Gradebook with WW 30% · PT 50% · QE 20% weights',
+    'Adjustable grading system for every class',
     'Class averages, rankings, and pending work at a glance',
     'Report cards ready for every student in the section',
 ];
-
+    
 interface AuthLayoutProps {
     title: string;
     description: string;
@@ -53,7 +53,7 @@ export function AuthLayout({ title, description, children, footer }: AuthLayoutP
                 </div>
 
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#a9c3af]">
-                    S.Y. 2025–2026 · Gradebook · Report cards · Rankings
+                    Gradebook · Report cards · Rankings
                 </p>
             </aside>
 
