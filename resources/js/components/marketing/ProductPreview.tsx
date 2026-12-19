@@ -332,11 +332,6 @@ export function ProductPreview() {
                     </div>
                 </div>
             </div>
-
-            <figcaption className="mt-3 flex items-center justify-between gap-4 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
-                <span>Gradebook · Second quarter · Grade 9 – Rizal</span>
-                <span className="hidden sm:inline">Sample data</span>
-            </figcaption>
         </figure>
     );
 }

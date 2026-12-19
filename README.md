@@ -1,6 +1,13 @@
-# Klase.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/klase-logo-dark.svg">
+    <img src="public/klase-logo.svg" width="240" alt="Klase.">
+  </picture>
+</p>
 
-**Academic records for teachers.** Klase is a full-stack web application for organizing classes, tracking student grades, and producing print-ready report cards — without spreadsheets or paper forms.
+<p align="center"><strong>Academic records for teachers.</strong></p>
+
+Klase is a full-stack web application for organizing classes, tracking student grades, and producing print-ready report cards — without spreadsheets or paper forms.
 
 Built with [Laravel for Rust](https://laravel.com/rust), Inertia.js, React, TypeScript, and Tailwind CSS.
 
