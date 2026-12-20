@@ -7,8 +7,12 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::models::{
-    ATTENDANCE_MONTHS, Attendance, AttendanceMonth, Classroom, LEARNING_AREAS, REPORT_CARD_TEMPLATE_DEPED,
-    REPORT_CARD_TEMPLATES, ReportCard, ReportCardGrade, Student, User,
+    ATTENDANCE_MONTHS, Attendance, AttendanceMonth, Classroom, LEARNING_AREAS, LearningAreaGroup,
+    REPORT_CARD_TEMPLATE_DEPED, REPORT_CARD_TEMPLATE_KLASE, REPORT_CARD_TEMPLATES, ReportCard, ReportCardGrade,
+    Student, User,
+};
+use crate::support::report_card_pdf::{
+    AttendanceRow, GradeGroup, GradeRow, ReportCardPdfData, render as render_report_card_pdf,
 };
 
 #[laravel::query]
@@ -228,6 +232,47 @@ pub async fn index(
     ))
 }
 
+pub async fn pdf(Authenticated(user): Authenticated<User>, student: Student) -> laravel::Result<Response> {
+    let classroom = Classroom::query()
+        .filter(Classroom::id.eq(student.classroom_id))
+        .first_or_fail()
+        .await?;
+
+    if classroom.user_id != user.id {
+        return Err(laravel::abort(404));
+    }
+
+    let card = ReportCard::query()
+        .filter(ReportCard::student_id.eq(student.id))
+        .first()
+        .await?;
+    let grades = match &card {
+        Some(card) => {
+            ReportCardGrade::query()
+                .filter(ReportCardGrade::report_card_id.eq(card.id))
+                .get()
+                .await?
+        }
+        None => Vec::new(),
+    };
+
+    let data = report_card_data(card.as_ref(), &grades);
+    let pdf_data = report_card_pdf_data(&data, &student, &classroom, &user);
+    let bytes = render_report_card_pdf(&pdf_data);
+    let template = if data.template == REPORT_CARD_TEMPLATE_KLASE {
+        REPORT_CARD_TEMPLATE_KLASE
+    } else {
+        REPORT_CARD_TEMPLATE_DEPED
+    };
+    let slug = file_slug(&student.name);
+    let student_part = if slug.is_empty() { "student".to_string() } else { slug };
+    let filename = format!("report-card-{student_part}-{template}.pdf");
+
+    Ok(Response::new(bytes)
+        .with_header("content-type", "application/pdf")
+        .with_header("content-disposition", format!("inline; filename=\"{filename}\"")))
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     student: Student,
@@ -424,6 +469,102 @@ pub async fn update(
         Redirect::to(format!("/report-cards?class={}&student={}", classroom.id, student.id))
             .with("status", format!("{}'s report card was saved.", student.name)),
     )
+}
+
+fn report_card_pdf_data(
+    data: &ReportCardData,
+    student: &Student,
+    classroom: &Classroom,
+    teacher: &User,
+) -> ReportCardPdfData {
+    let grade_row = |area_key: &str, name: String, group: GradeGroup, subgroup: Option<String>| -> GradeRow {
+        let entry = data.grades.iter().find(|entry| entry.area == area_key);
+
+        GradeRow {
+            name,
+            group,
+            subgroup,
+            term_1: entry.and_then(|entry| entry.term_1),
+            term_2: entry.and_then(|entry| entry.term_2),
+            term_3: entry.and_then(|entry| entry.term_3),
+            final_grade: entry.and_then(|entry| entry.final_grade),
+            remarks: entry.and_then(|entry| entry.remarks).map(str::to_string),
+        }
+    };
+
+    let mut grades: Vec<GradeRow> = LEARNING_AREAS
+        .iter()
+        .filter(|area| !data.removed_subjects.iter().any(|key| key == area.key))
+        .map(|area| {
+            let name = data
+                .subject_names
+                .get(area.key)
+                .cloned()
+                .unwrap_or_else(|| area.name.to_string());
+            let group = match area.group {
+                LearningAreaGroup::Core => GradeGroup::Core,
+                LearningAreaGroup::Elective => GradeGroup::Elective,
+            };
+
+            grade_row(area.key, name, group, area.subgroup.map(str::to_string))
+        })
+        .collect();
+
+    if data.template == REPORT_CARD_TEMPLATE_KLASE {
+        for subject in &data.subjects {
+            grades.push(grade_row(subject, subject.clone(), GradeGroup::Custom, None));
+        }
+    }
+
+    let attendance = data
+        .attendance
+        .months
+        .iter()
+        .map(|month| AttendanceRow {
+            month: month.month.clone(),
+            class_days: month.class_days,
+            days_present: month.days_present,
+            days_absent: month.days_absent,
+        })
+        .collect();
+
+    ReportCardPdfData {
+        template: data.template.clone(),
+        student_name: student.name.clone(),
+        section: classroom.section.clone(),
+        school_year: classroom.school_year.clone(),
+        adviser: teacher.name.trim().to_uppercase(),
+        region: data.region.clone().unwrap_or_default(),
+        division: data.division.clone().unwrap_or_default(),
+        district: data.district.clone().unwrap_or_default(),
+        municipality: data.municipality.clone().unwrap_or_default(),
+        school_name: data.school_name.clone().unwrap_or_default(),
+        lrn: data.lrn.clone().unwrap_or_default(),
+        age: data.age.map(|value| value.to_string()).unwrap_or_default(),
+        sex: data.sex.clone().unwrap_or_default(),
+        grade_level: data.grade_level.clone().unwrap_or_default(),
+        track: data.track.clone().unwrap_or_default(),
+        term_1_remarks: data.term_1_remarks.clone().unwrap_or_default(),
+        term_2_remarks: data.term_2_remarks.clone().unwrap_or_default(),
+        term_3_remarks: data.term_3_remarks.clone().unwrap_or_default(),
+        attendance,
+        grades,
+        general_average: data.general_average,
+    }
+}
+
+fn file_slug(text: &str) -> String {
+    let mut result = String::new();
+
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            result.push(ch.to_ascii_lowercase());
+        } else if !result.is_empty() && !result.ends_with('-') {
+            result.push('-');
+        }
+    }
+
+    result.trim_end_matches('-').to_string()
 }
 
 fn report_card_data(card: Option<&ReportCard>, grades: &[ReportCardGrade]) -> ReportCardData {

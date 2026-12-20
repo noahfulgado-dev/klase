@@ -119,6 +119,40 @@ export default function ReportCards({
         ),
     );
 
+    function openPdf() {
+        if (!selectedStudent) return;
+        if (subjectError) {
+            document.getElementById('report-card-subject-error')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+            });
+            return;
+        }
+
+        const pdfUrl = `/report-cards/${selectedStudent.id}/pdf`;
+
+        if (!form.isDirty) {
+            window.open(pdfUrl, '_blank', 'noopener,noreferrer');
+            return;
+        }
+
+        const tab = window.open('about:blank', '_blank');
+        form.put(`/report-cards/${selectedStudent.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                if (tab) {
+                    tab.opener = null;
+                    tab.location.href = pdfUrl;
+                } else {
+                    window.location.href = pdfUrl;
+                }
+            },
+            onError: () => {
+                tab?.close();
+            },
+        });
+    }
+
     const canEdit = selectedClass !== null && selectedStudent !== null;
     const hasStudents = students.length > 0;
 
@@ -146,7 +180,7 @@ export default function ReportCards({
                             <div className="flex flex-wrap items-center gap-2.5">
                                 <button
                                     type="button"
-                                    onClick={() => window.print()}
+                                    onClick={openPdf}
                                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[6px] border border-line-strong bg-white px-3.5 text-[12.5px] font-medium text-ink-soft transition-colors duration-150 hover:border-accent hover:text-accent"
                                 >
                                     <Printer className="size-4" strokeWidth={1.75} />
@@ -315,11 +349,11 @@ export default function ReportCards({
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={() => window.print()}
+                                                onClick={openPdf}
                                                 className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[6px] border border-line-strong bg-white px-3 text-[12px] font-medium text-ink-soft transition-colors duration-150 hover:border-accent hover:text-accent"
                                             >
                                                 <Printer className="size-3.5" strokeWidth={1.75} />
-                                                Print
+                                                Print / Save PDF
                                             </button>
                                         </div>
 

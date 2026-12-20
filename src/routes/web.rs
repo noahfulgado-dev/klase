@@ -23,6 +23,7 @@ pub fn routes(route: &mut Router) {
         route.put("/classes/{classroom}/grading-system", grading_system::update);
         route.get("/classes/{classroom}/gradebook/export", gradebook_exports::show);
         route.get("/report-cards", report_cards::index);
+        route.get("/report-cards/{student}/pdf", report_cards::pdf);
         route.put("/report-cards/{student}", report_cards::update);
         route.post("/logout", auth::logout);
     });
