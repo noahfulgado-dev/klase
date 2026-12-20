@@ -507,3 +507,174 @@ async fn teachers_cannot_touch_report_cards_outside_their_classes(app: Applicati
 
     Ok(())
 }
+
+#[laravel::test]
+async fn guests_and_other_teachers_cannot_open_report_card_pdfs(app: Application) -> laravel::Result<()> {
+    let owner = teacher("rosa@example.com").await?;
+    let class = classroom(&owner).await?;
+    let maria = student(&class, "Maria Santos").await?;
+    let intruder = teacher("other@example.com").await?;
+
+    app.get(format!("/report-cards/{}/pdf", maria.id))
+        .await
+        .assert_redirect_to("/login");
+
+    app.get(format!("/report-cards/{}/pdf", maria.id))
+        .acting_as(&intruder)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn teachers_can_open_a_deped_report_card_pdf_in_a_new_tab(app: Application) -> laravel::Result<()> {
+    let user = teacher("rosa@example.com").await?;
+    let class = classroom(&user).await?;
+    let maria = student(&class, "Maria Santos").await?;
+
+    let response = app
+        .get(format!("/report-cards/{}/pdf", maria.id))
+        .acting_as(&user)
+        .await;
+
+    response
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header(
+            "content-disposition",
+            "inline; filename=\"report-card-maria-santos-deped.pdf\"",
+        );
+
+    let pdf = String::from_utf8_lossy(response.bytes()).into_owned();
+
+    assert!(pdf.starts_with("%PDF-1.4\n"));
+    assert!(pdf.ends_with("%%EOF\n"));
+    assert!(pdf.contains("/MediaBox [0 0 595 842]"));
+    assert!(pdf.contains("/Count 2"));
+    assert!(pdf.contains("(Republic of the Philippines) Tj"));
+    assert!(pdf.contains("LEARNER'S PERFORMANCE REPORT"));
+    assert!(pdf.contains("(Maria Santos) Tj"));
+    assert!(pdf.contains("(Grade 9 - Rizal) Tj"));
+    assert!(pdf.contains("(Region I) Tj"));
+    assert!(pdf.contains("(Municipality/City, Province) Tj"));
+    assert!(pdf.contains("ATTENDANCE RECORD"));
+    assert!(pdf.contains("TEACHER'S COMMENTS/REMARKS"));
+
+    app.put(format!("/report-cards/{}", maria.id))
+        .acting_as(&user)
+        .json(json!({
+            "lrn": "136501230001",
+            "age": 14,
+            "sex": "Female",
+            "gradeLevel": "Grade 9",
+            "track": "Academic",
+            "region": "Region I",
+            "division": "Pangasinan I",
+            "district": "District I",
+            "municipality": "Dagupan City, Pangasinan",
+            "schoolName": "Dagupan City National High School",
+            "term1Remarks": "Adjusting well to the new term.",
+            "term2Remarks": "Consistent improvement in Mathematics.",
+            "term3Remarks": "A diligent and respectful learner.",
+            "removedSubjects": ["general_science"],
+            "subjectNames": { "general_mathematics": "Math 9" },
+            "attendance": {
+                "months": [
+                    { "month": "Jun", "classDays": 20, "daysPresent": 19, "daysAbsent": 1 },
+                    { "month": "Jul", "classDays": 22, "daysPresent": 22, "daysAbsent": 0 }
+                ]
+            },
+            "grades": [
+                { "area": "effective_communication", "term1": 92, "term2": 94, "term3": 90 },
+                { "area": "general_mathematics", "term1": 81, "term2": 83, "term3": 85 },
+                { "area": "general_science", "term1": 70, "term2": 70, "term3": 70 }
+            ]
+        }))
+        .await
+        .assert_redirect_to(format!("/report-cards?class={}&student={}", class.id, maria.id));
+
+    let response = app
+        .get(format!("/report-cards/{}/pdf", maria.id))
+        .acting_as(&user)
+        .await;
+    response.assert_ok();
+    let pdf = String::from_utf8_lossy(response.bytes()).into_owned();
+
+    assert!(pdf.contains("(Dagupan City National High School) Tj"));
+    assert!(pdf.contains("(Pangasinan I) Tj"));
+    assert!(pdf.contains("(District I) Tj"));
+    assert!(pdf.contains("(Dagupan City, Pangasinan) Tj"));
+    assert!(pdf.contains("(Math 9) Tj"));
+    assert!(!pdf.contains("(General Science) Tj"));
+    assert!(pdf.contains("(92) Tj"));
+    assert!(pdf.contains("(83) Tj"));
+    assert!(pdf.contains("(General Average) Tj"));
+    assert!(pdf.contains("(Adjusting well to the new term.) Tj"));
+    assert!(pdf.contains("(A diligent and respectful learner.) Tj"));
+    assert!(pdf.contains("(19) Tj"));
+    assert!(pdf.contains("(22) Tj"));
+    assert!(pdf.contains("/Count 2"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn teachers_can_open_a_klase_report_card_pdf_with_custom_subjects(app: Application) -> laravel::Result<()> {
+    let user = teacher("rosa@example.com").await?;
+    let class = classroom(&user).await?;
+    let maria = student(&class, "Maria Santos").await?;
+
+    app.put(format!("/report-cards/{}", maria.id))
+        .acting_as(&user)
+        .json(json!({
+            "template": "klase",
+            "lrn": "136501230001",
+            "schoolName": "Dagupan City National High School",
+            "removedSubjects": ["general_science"],
+            "subjectNames": { "general_mathematics": "Math 9" },
+            "subjects": ["Research", "Robotics"],
+            "grades": [
+                { "area": "effective_communication", "term1": 90, "term2": 92, "term3": 94 },
+                { "area": "general_mathematics", "term1": 80, "term2": 82, "term3": 84 },
+                { "area": "Research", "term1": 86, "term2": 88, "term3": 90 },
+                { "area": "Robotics", "term1": 70, "term2": 70, "term3": 70 }
+            ]
+        }))
+        .await
+        .assert_redirect_to(format!("/report-cards?class={}&student={}", class.id, maria.id));
+
+    let response = app
+        .get(format!("/report-cards/{}/pdf", maria.id))
+        .acting_as(&user)
+        .await;
+
+    response
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header(
+            "content-disposition",
+            "inline; filename=\"report-card-maria-santos-klase.pdf\"",
+        );
+
+    let pdf = String::from_utf8_lossy(response.bytes()).into_owned();
+
+    assert!(pdf.starts_with("%PDF-1.4\n"));
+    assert!(pdf.ends_with("%%EOF\n"));
+    assert!(pdf.contains("/MediaBox [0 0 595 842]"));
+    assert!(pdf.contains("/Count 2"));
+    assert!(pdf.contains("(Klase) Tj"));
+    assert!(pdf.contains("(.) Tj"));
+    assert!(pdf.contains("(ACADEMIC RECORDS) Tj"));
+    assert!(pdf.contains("(Dagupan City National High School) Tj"));
+    assert!(pdf.contains("(Math 9) Tj"));
+    assert!(!pdf.contains("(General Science) Tj"));
+    assert!(pdf.contains("(Additional Subjects) Tj"));
+    assert!(pdf.contains("(Research) Tj"));
+    assert!(pdf.contains("(Robotics) Tj"));
+    assert!(pdf.contains("(88) Tj"));
+    assert!(pdf.contains("(Failed) Tj"));
+    assert!(pdf.contains("(General Average) Tj"));
+
+    Ok(())
+}

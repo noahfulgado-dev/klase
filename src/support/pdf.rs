@@ -2,16 +2,29 @@ const PAGE_WIDTH: f64 = 842.0;
 const PAGE_HEIGHT: f64 = 595.0;
 const FONT_REGULAR: u32 = 3;
 const FONT_BOLD: u32 = 4;
+const FONT_SERIF: u32 = 5;
+const FONT_SERIF_BOLD: u32 = 6;
+const FONT_SERIF_ITALIC: u32 = 7;
+const FONT_MONO: u32 = 8;
+const FONT_ITALIC: u32 = 9;
+const FIRST_PAGE_OBJECT: usize = 10;
 
 #[derive(Clone, Copy)]
 pub enum Font {
     Regular,
     Bold,
+    Italic,
+    Serif,
+    SerifBold,
+    SerifItalic,
+    Mono,
 }
 
 /// Builds a simple, uncompressed PDF document using the built-in Helvetica fonts.
 pub struct PdfDocument {
     pages: Vec<String>,
+    page_width: f64,
+    page_height: f64,
 }
 
 impl Default for PdfDocument {
@@ -22,7 +35,19 @@ impl Default for PdfDocument {
 
 impl PdfDocument {
     pub fn new() -> Self {
-        Self { pages: Vec::new() }
+        Self::with_page_size(PAGE_WIDTH, PAGE_HEIGHT)
+    }
+
+    pub fn new_a4_portrait() -> Self {
+        Self::with_page_size(595.0, 842.0)
+    }
+
+    fn with_page_size(width: f64, height: f64) -> Self {
+        Self {
+            pages: Vec::new(),
+            page_width: width,
+            page_height: height,
+        }
     }
 
     pub fn new_page(&mut self) {
@@ -37,6 +62,11 @@ impl PdfDocument {
         let font = match font {
             Font::Regular => "/F1",
             Font::Bold => "/F2",
+            Font::Serif => "/F3",
+            Font::SerifBold => "/F4",
+            Font::SerifItalic => "/F5",
+            Font::Mono => "/F6",
+            Font::Italic => "/F7",
         };
         let (red, green, blue) = color;
 
@@ -71,8 +101,15 @@ impl PdfDocument {
     }
 
     pub fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64, gray: f64) {
-        self.current_page()
-            .push_str(&format!("{gray:.3} g {x:.2} {y:.2} {width:.2} {height:.2} re f\n"));
+        self.fill_rect_colored(x, y, width, height, (gray, gray, gray));
+    }
+
+    pub fn fill_rect_colored(&mut self, x: f64, y: f64, width: f64, height: f64, color: (f64, f64, f64)) {
+        let (red, green, blue) = color;
+
+        self.current_page().push_str(&format!(
+            "{red:.3} {green:.3} {blue:.3} rg {x:.2} {y:.2} {width:.2} {height:.2} re f\n"
+        ));
     }
 
     pub fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, gray: f64, width: f64) {
@@ -87,6 +124,29 @@ impl PdfDocument {
         ));
     }
 
+    pub fn fill_circle_colored(&mut self, center_x: f64, center_y: f64, radius: f64, color: (f64, f64, f64)) {
+        let (red, green, blue) = color;
+        let path = circle_path(center_x, center_y, radius);
+
+        self.current_page()
+            .push_str(&format!("{red:.3} {green:.3} {blue:.3} rg {path} h f\n"));
+    }
+
+    pub fn stroke_circle_colored(
+        &mut self,
+        center_x: f64,
+        center_y: f64,
+        radius: f64,
+        color: (f64, f64, f64),
+        width: f64,
+    ) {
+        let (red, green, blue) = color;
+        let path = circle_path(center_x, center_y, radius);
+
+        self.current_page()
+            .push_str(&format!("{red:.3} {green:.3} {blue:.3} RG {width:.2} w {path} h S\n"));
+    }
+
     pub fn into_bytes(self) -> Vec<u8> {
         let page_count = self.pages.len();
         let mut objects = vec![
@@ -94,19 +154,25 @@ impl PdfDocument {
             format!(
                 "<< /Type /Pages /Kids [{}] /Count {page_count} >>",
                 (0..page_count)
-                    .map(|index| format!("{} 0 R", 5 + index * 2))
+                    .map(|index| format!("{} 0 R", FIRST_PAGE_OBJECT + index * 2))
                     .collect::<Vec<_>>()
                     .join(" ")
             ),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>".to_string(),
         ];
 
         for (index, content) in self.pages.iter().enumerate() {
-            let content_id = 6 + index * 2;
+            let content_id = FIRST_PAGE_OBJECT + 1 + index * 2;
 
             objects.push(format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] /Resources << /Font << /F1 {FONT_REGULAR} 0 R /F2 {FONT_BOLD} 0 R >> >> /Contents {content_id} 0 R >>"
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 {FONT_REGULAR} 0 R /F2 {FONT_BOLD} 0 R /F3 {FONT_SERIF} 0 R /F4 {FONT_SERIF_BOLD} 0 R /F5 {FONT_SERIF_ITALIC} 0 R /F6 {FONT_MONO} 0 R /F7 {FONT_ITALIC} 0 R >> >> /Contents {content_id} 0 R >>",
+                self.page_width, self.page_height
             ));
             objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
         }
@@ -138,6 +204,40 @@ impl PdfDocument {
     fn current_page(&mut self) -> &mut String {
         self.pages.last_mut().expect("a PDF page must be added before drawing")
     }
+}
+
+fn circle_path(cx: f64, cy: f64, radius: f64) -> String {
+    let k = radius * 0.552_284_749_8;
+
+    format!(
+        "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c",
+        cx,
+        cy + radius,
+        cx + k,
+        cy + radius,
+        cx + radius,
+        cy + k,
+        cx + radius,
+        cy,
+        cx + radius,
+        cy - k,
+        cx + k,
+        cy - radius,
+        cx,
+        cy - radius,
+        cx - k,
+        cy - radius,
+        cx - radius,
+        cy - k,
+        cx - radius,
+        cy,
+        cx - radius,
+        cy + k,
+        cx - k,
+        cy + radius,
+        cx,
+        cy + radius,
+    )
 }
 
 pub fn text_width(text: &str, size: f64) -> f64 {
